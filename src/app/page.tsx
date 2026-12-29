@@ -12,7 +12,7 @@ export default function HomePage() {
         </Link>
         <nav className="nav">
           <Link href="/try">Try a template</Link>
-          <Link href="/gallery">Gallery</Link>
+          <Link href="/gallery">Marketplace</Link>
           <Link href="/login">Sign in</Link>
           <Link className="btn" href="/signup">Create account</Link>
         </nav>
@@ -20,13 +20,13 @@ export default function HomePage() {
 
       <section className="hero">
         <div>
-          <h1>Know the odds before you spend the money.</h1>
+          <h1>See the day before you spend the money.</h1>
           <p className="lede">
-            Daycast runs your own numbers many times over, then says what usually happens and which change is worth trying.
-            Built for shop, clinic, farm, and delivery owners who do not want a statistics package.
+            Daycast runs your own numbers many times, plays back a simulated day, and says which change is worth trying.
+            Built for shop, clinic, farm, and delivery owners who want a clear answer, not a statistics package.
           </p>
           <div className="row" style={{ marginTop: 18 }}>
-            <Link className="btn copper" href="/try">Start with a sample business</Link>
+            <Link className="btn accent" href="/try">Start with a sample business</Link>
             <Link className="btn secondary" href="/signup">Save your own models</Link>
           </div>
         </div>
@@ -50,13 +50,13 @@ export default function HomePage() {
       </div>
 
       <section className="panel">
-        <h2>Made for a phone as well as a desk</h2>
+        <h2>Useful on a phone before you sit down at a desk</h2>
         <p className="muted">
-          Adjust the numbers, run the model, and read the recommendation on a small screen. An Android app is part of the same product.
-          Accounts keep each person’s models separate. Paid plans raise the limits. Card and M-Pesa checkout stay in test mode until the owner adds provider keys.
+          Adjust the numbers, watch a simulated day, and read the recommendation on a small screen.
+          Accounts keep each person’s models separate. Paid plans raise the limits.
         </p>
       </section>
-      <p className="footer">Daycast is a separate product. Results are model odds from the inputs you enter, not a forecast guarantee.</p>
+      <p className="footer">Results are model odds from the inputs you enter, not a forecast guarantee.</p>
     </main>
   );
 }

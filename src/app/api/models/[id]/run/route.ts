@@ -28,7 +28,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   };
   const model = rows[0].body;
   const requested = Math.min(actor.plan.trials, Math.max(40, Math.round(payload.trials ?? 400)));
-  const trials = model.operations ? Math.min(requested, 180) : requested;
+  const trials = model.operations ? Math.min(requested, 800) : requested;
   const seed = Number.isFinite(payload.seed) ? Number(payload.seed) >>> 0 : 2026;
   const kind = payload.kind ?? "simulate";
   if (kind !== "simulate" && !actor.plan.advanced) {

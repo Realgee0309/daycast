@@ -1,60 +1,145 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { sql } from "./db";
 import { PLANS, type PlanId } from "./plans";
 
 export interface CheckoutRequest {
   userId: string;
+  email: string;
   plan: PlanId;
   currency: string;
   amount: number;
   method: "card" | "mpesa";
   phone?: string;
+  origin: string;
 }
 
 export interface CheckoutResult {
-  mode: "test" | "live";
+  mode: "test" | "live" | "unavailable";
   provider: string;
   status: string;
   reference: string;
   message: string;
   movedMoney: boolean;
+  checkoutUrl?: string;
 }
 
-function liveCardReady(): boolean {
-  return Boolean(process.env.STRIPE_SECRET_KEY?.trim());
+export interface ProviderClient {
+  initialize(input: {
+    email: string;
+    amount: number;
+    currency: string;
+    reference: string;
+    method: "card" | "mpesa";
+    callbackUrl: string;
+    metadata: Record<string, string>;
+  }): Promise<{ authorizationUrl: string; reference: string }>;
+  verify(reference: string): Promise<{ paid: boolean; amount: number; currency: string }>;
 }
 
-function liveMpesaReady(): boolean {
-  return Boolean(
-    process.env.MPESA_CONSUMER_KEY?.trim() &&
-      process.env.MPESA_CONSUMER_SECRET?.trim() &&
-      process.env.MPESA_PASSKEY?.trim() &&
-      process.env.MPESA_SHORTCODE?.trim(),
-  );
+export function paymentsTestMode(): boolean {
+  if (process.env.PAYMENTS_TEST_MODE === "1") return true;
+  if (process.env.PAYMENTS_TEST_MODE === "0") return false;
+  const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
+  if (published || process.env.NODE_ENV === "production") return false;
+  return true;
 }
 
-export function paymentMode(): { card: "test" | "live"; mpesa: "test" | "live" } {
+export function paystackReady(): boolean {
+  return Boolean(process.env.PAYSTACK_SECRET_KEY?.trim());
+}
+
+export function paymentMode(): { card: "test" | "live" | "unavailable"; mpesa: "test" | "live" | "unavailable" } {
+  if (paystackReady()) return { card: "live", mpesa: "live" };
+  if (paymentsTestMode()) return { card: "test", mpesa: "test" };
+  return { card: "unavailable", mpesa: "unavailable" };
+}
+
+export function paystackClient(secret = process.env.PAYSTACK_SECRET_KEY?.trim() ?? ""): ProviderClient {
   return {
-    card: liveCardReady() ? "live" : "test",
-    mpesa: liveMpesaReady() ? "live" : "test",
+    async initialize(input) {
+      const channels = input.method === "mpesa" ? ["mobile_money"] : ["card"];
+      const response = await fetch("https://api.paystack.co/transaction/initialize", {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          email: input.email,
+          amount: Math.round(input.amount * 100),
+          currency: input.currency,
+          reference: input.reference,
+          channels,
+          callback_url: input.callbackUrl,
+          metadata: input.metadata,
+        }),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        status?: boolean;
+        data?: { authorization_url?: string; reference?: string };
+        message?: string;
+      };
+      if (!response.ok || !body.status || !body.data?.authorization_url) {
+        throw new Error(body.message || "Paystack did not start the checkout. No plan change was made.");
+      }
+      return { authorizationUrl: body.data.authorization_url, reference: body.data.reference || input.reference };
+    },
+    async verify(reference) {
+      const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        status?: boolean;
+        data?: { status?: string; amount?: number; currency?: string };
+      };
+      const paid = Boolean(body.status && body.data?.status === "success");
+      return {
+        paid,
+        amount: (body.data?.amount ?? 0) / 100,
+        currency: body.data?.currency ?? "",
+      };
+    },
   };
 }
 
-/**
- * Payment provider abstraction.
- * With no keys, checkout stays in labeled test mode and never claims money moved.
- * Live adapters are wired only when the matching secrets are present.
- */
-export async function startCheckout(req: CheckoutRequest): Promise<CheckoutResult> {
-  if (req.plan === "free") throw new Error("The free plan does not need a checkout.");
-  const plan = PLANS[req.plan];
-  if (!plan) throw new Error("Unknown plan.");
+export async function startCheckout(req: CheckoutRequest, client?: ProviderClient): Promise<CheckoutResult> {
+  if (req.plan !== "studio" && req.plan !== "team") throw new Error("Choose Studio or Team.");
+  if (!PLANS[req.plan]) throw new Error("Unknown plan.");
 
-  if (req.method === "card" && liveCardReady()) {
-    return liveCardCheckout(req);
+  if (paystackReady() || client) {
+    const provider = client ?? paystackClient();
+    const reference = `dc_${randomUUID().replace(/-/g, "")}`;
+    const started = await provider.initialize({
+      email: req.email,
+      amount: req.amount,
+      currency: req.currency,
+      reference,
+      method: req.method,
+      callbackUrl: `${req.origin}/billing/return`,
+      metadata: { userId: req.userId, plan: req.plan },
+    });
+    await sql(
+      `insert into payment_event (id, user_id, provider, mode, plan, amount, currency, status, reference)
+       values ($1, $2, 'paystack', 'live', $3, $4, $5, 'live_pending', $6)`,
+      [randomUUID(), req.userId, req.plan, req.amount, req.currency, started.reference],
+    );
+    return {
+      mode: "live",
+      provider: "paystack",
+      status: "live_pending",
+      reference: started.reference,
+      movedMoney: false,
+      checkoutUrl: started.authorizationUrl,
+      message: "Finish payment with Paystack. The plan changes only after Paystack confirms the payment.",
+    };
   }
-  if (req.method === "mpesa" && liveMpesaReady()) {
-    return liveMpesaCheckout(req);
+
+  if (!paymentsTestMode()) {
+    return {
+      mode: "unavailable",
+      provider: "none",
+      status: "unavailable",
+      reference: "",
+      movedMoney: false,
+      message: "Paid plans are not open for checkout yet.",
+    };
   }
 
   const reference = `test_${randomUUID()}`;
@@ -77,16 +162,27 @@ export async function startCheckout(req: CheckoutRequest): Promise<CheckoutResul
 }
 
 export async function confirmTestCheckout(userId: string, reference: string): Promise<CheckoutResult> {
+  if (!paymentsTestMode()) throw new Error("Test payments are off.");
   if (!reference.startsWith("test_")) throw new Error("Only a test checkout can be confirmed here.");
-  const rows = await sql<{ plan: PlanId; status: string; provider: string; amount: number; currency: string }>(
-    "select plan, status, provider, amount, currency from payment_event where reference = $1 and user_id = $2",
+  const rows = await sql<{ plan: PlanId; status: string; provider: string }>(
+    "select plan, status, provider from payment_event where reference = $1 and user_id = $2",
     [reference, userId],
   );
   const row = rows[0];
   if (!row) throw new Error("That test checkout was not found.");
-  if (row.status !== "test_pending" && row.status !== "test_paid") throw new Error("That checkout cannot be confirmed.");
+  if (row.status === "test_paid") {
+    return {
+      mode: "test",
+      provider: row.provider,
+      status: "test_paid",
+      reference,
+      movedMoney: false,
+      message: "TEST MODE: the plan is already unlocked for testing. No real money moved.",
+    };
+  }
+  if (row.status !== "test_pending") throw new Error("That checkout cannot be confirmed.");
   await sql("update payment_event set status = 'test_paid' where reference = $1 and user_id = $2", [reference, userId]);
-  await sql("update profile set plan = $1, plan_status = 'test' where user_id = $2", [row.plan, userId]);
+  await activatePlan(userId, row.plan, "test");
   return {
     mode: "test",
     provider: row.provider,
@@ -97,94 +193,58 @@ export async function confirmTestCheckout(userId: string, reference: string): Pr
   };
 }
 
-async function liveCardCheckout(req: CheckoutRequest): Promise<CheckoutResult> {
-  const key = process.env.STRIPE_SECRET_KEY!.trim();
-  const body = new URLSearchParams();
-  body.set("mode", "payment");
-  body.set("success_url", "https://example.invalid/billing/success");
-  body.set("cancel_url", "https://example.invalid/billing/cancel");
-  body.set("line_items[0][quantity]", "1");
-  body.set("line_items[0][price_data][currency]", req.currency.toLowerCase());
-  body.set("line_items[0][price_data][unit_amount]", String(Math.round(req.amount * 100)));
-  body.set("line_items[0][price_data][product_data][name]", `Daycast ${req.plan}`);
-  const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${key}`,
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body,
-  });
-  if (!response.ok) {
-    throw new Error("The card provider refused the checkout. No plan change was made.");
-  }
-  const session = (await response.json()) as { id?: string; url?: string };
-  const reference = session.id ?? randomUUID();
-  await sql(
-    `insert into payment_event (id, user_id, provider, mode, plan, amount, currency, status, reference)
-     values ($1, $2, 'card', 'live', $3, $4, $5, 'live_pending', $6)`,
-    [randomUUID(), req.userId, req.plan, req.amount, req.currency, reference],
-  );
-  return {
-    mode: "live",
-    provider: "card",
-    status: "live_pending",
-    reference,
-    movedMoney: false,
-    message: session.url
-      ? `Card checkout created. Finish payment at the provider before the plan changes. ${session.url}`
-      : "Card checkout created. The plan changes only after the provider confirms payment.",
-  };
+export function verifyPaystackSignature(rawBody: string, signature: string, secret: string): boolean {
+  if (!signature || !secret) return false;
+  const digest = createHmac("sha512", secret).update(rawBody).digest("hex");
+  const a = Buffer.from(digest);
+  const b = Buffer.from(signature);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
-async function liveMpesaCheckout(req: CheckoutRequest): Promise<CheckoutResult> {
-  // Daraja STK push. Called only when all M-Pesa secrets are present.
-  const key = process.env.MPESA_CONSUMER_KEY!.trim();
-  const secret = process.env.MPESA_CONSUMER_SECRET!.trim();
-  const tokenRes = await fetch(
-    "https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials",
-    { headers: { authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}` } },
+export async function applyVerifiedPayment(input: {
+  eventId: string;
+  reference: string;
+  paid: boolean;
+}): Promise<{ applied: boolean; duplicate: boolean }> {
+  const existing = await sql("select id from webhook_event where id = $1", [input.eventId]);
+  if (existing.length) return { applied: false, duplicate: true };
+  await sql("insert into webhook_event (id, provider, reference) values ($1, 'paystack', $2)", [input.eventId, input.reference]);
+  if (!input.paid) return { applied: false, duplicate: false };
+  const rows = await sql<{ user_id: string; plan: PlanId; status: string }>(
+    "select user_id, plan, status from payment_event where reference = $1",
+    [input.reference],
   );
-  if (!tokenRes.ok) throw new Error("M-Pesa authentication failed. No money moved.");
-  const token = ((await tokenRes.json()) as { access_token?: string }).access_token;
-  if (!token) throw new Error("M-Pesa authentication failed. No money moved.");
-  const shortcode = process.env.MPESA_SHORTCODE!.trim();
-  const passkey = process.env.MPESA_PASSKEY!.trim();
-  const timestamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
-  const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
-  const phone = (req.phone ?? "").replace(/\D/g, "");
-  if (phone.length < 9) throw new Error("Enter the M-Pesa phone number.");
-  const stk = await fetch("https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest", {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      BusinessShortCode: shortcode,
-      Password: password,
-      Timestamp: timestamp,
-      TransactionType: "CustomerPayBillOnline",
-      Amount: Math.max(1, Math.round(req.amount)),
-      PartyA: phone,
-      PartyB: shortcode,
-      PhoneNumber: phone,
-      CallBackURL: "https://example.invalid/api/billing/mpesa",
-      AccountReference: "Daycast",
-      TransactionDesc: `Daycast ${req.plan}`,
-    }),
-  });
-  if (!stk.ok) throw new Error("M-Pesa did not accept the request. No plan change was made.");
-  const payload = (await stk.json()) as { CheckoutRequestID?: string };
-  const reference = payload.CheckoutRequestID ?? randomUUID();
+  const row = rows[0];
+  if (!row) return { applied: false, duplicate: false };
+  if (row.status === "live_paid") return { applied: false, duplicate: true };
+  await sql("update payment_event set status = 'live_paid' where reference = $1", [input.reference]);
+  await activatePlan(row.user_id, row.plan, "paystack");
+  return { applied: true, duplicate: false };
+}
+
+export async function cancelRenewal(userId: string): Promise<void> {
+  await sql("update profile set cancel_at_period_end = true where user_id = $1", [userId]);
+}
+
+export async function refreshPlan(userId: string): Promise<void> {
+  const rows = await sql<{ plan: string; plan_renews_at: string | null; cancel_at_period_end: boolean }>(
+    "select plan, plan_renews_at, cancel_at_period_end from profile where user_id = $1",
+    [userId],
+  );
+  const row = rows[0];
+  if (!row || row.plan === "free" || !row.plan_renews_at) return;
+  if (new Date(row.plan_renews_at).getTime() > Date.now()) return;
+  if (row.cancel_at_period_end) {
+    await sql("update profile set plan = 'free', plan_status = 'canceled', cancel_at_period_end = false where user_id = $1", [userId]);
+  } else {
+    await sql("update profile set plan_status = 'past_due' where user_id = $1", [userId]);
+  }
+}
+
+async function activatePlan(userId: string, plan: PlanId, provider: string): Promise<void> {
+  const renews = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   await sql(
-    `insert into payment_event (id, user_id, provider, mode, plan, amount, currency, status, reference)
-     values ($1, $2, 'mpesa', 'live', $3, $4, $5, 'live_pending', $6)`,
-    [randomUUID(), req.userId, req.plan, req.amount, req.currency, reference],
+    "update profile set plan = $1, plan_status = $2, plan_renews_at = $3, cancel_at_period_end = false, billing_provider = $4 where user_id = $5",
+    [plan, provider === "test" ? "test" : "active", renews, provider, userId],
   );
-  return {
-    mode: "live",
-    provider: "mpesa",
-    status: "live_pending",
-    reference,
-    movedMoney: false,
-    message: "An M-Pesa prompt was requested. The plan changes only after payment is confirmed.",
-  };
 }

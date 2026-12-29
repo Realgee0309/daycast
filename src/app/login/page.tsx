@@ -42,6 +42,7 @@ export default function LoginPage() {
         <div className="field"><label>Password</label><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" required /></div>
         <button className="btn" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
         <p className="muted">No account yet? <Link href="/signup">Create one</Link></p>
+        <p className="muted"><Link href="/forgot">Forgot password</Link></p>
       </form>
     </main>
   );

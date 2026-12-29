@@ -4,6 +4,7 @@ import { histogram, mean, quantile, sortedCopy, spearman } from "./math";
 import { latinHypercube, sampleCorrelated } from "./correlation";
 import { hashSeed, mulberry32 } from "./rng";
 import { runOperations, type TraceEvent } from "./des";
+import { dayFromScope, simulateAgentDay, type DayFrame } from "./agents";
 import { assertModel, type DaycastModel } from "./model";
 
 export interface TrialRecord {
@@ -41,6 +42,7 @@ export interface SimulationResult {
   sensitivity: SensitivityRow[];
   recommendation: Recommendation;
   playback: TraceEvent[];
+  day: DayFrame[];
   plain: string[];
   elapsedMs: number;
 }
@@ -63,7 +65,7 @@ export interface RunOptions {
 export function runSimulation(model: DaycastModel, options: RunOptions): SimulationResult {
   const started = Date.now();
   assertModel(model);
-  const trials = Math.max(20, Math.min(8000, Math.round(options.trials)));
+  const trials = Math.max(20, Math.min(20000, Math.round(options.trials)));
   const seed = options.seed >>> 0;
   const compiled = model.calculations.map((step) => ({ id: step.id, expr: parseFormula(step.formula) }));
   const inputIds = model.inputs.map((i) => i.id);
@@ -78,6 +80,7 @@ export function runSimulation(model: DaycastModel, options: RunOptions): Simulat
   for (const step of model.calculations) columns[step.id] = [];
 
   let playback: TraceEvent[] = [];
+  let day: DayFrame[] = [];
 
   for (let t = 0; t < trials; t++) {
     const scope: Record<string, number> = {};
@@ -107,7 +110,28 @@ export function runSimulation(model: DaycastModel, options: RunOptions): Simulat
       scope.ops_balked = ops.queue.balked;
       scope.ops_stockouts = ops.inventory.stockouts;
       scope.ops_utilization = ops.queue.utilization;
-      if (options.playback && t === 0) playback = [...ops.queue.trace, ...ops.inventory.trace];
+      if (options.playback && t === 0) {
+        playback = [...ops.queue.trace, ...ops.inventory.trace];
+        day = dayFromScope(
+          scope,
+          hashSeed(seed, 808),
+          { open: model.operations.openHour, close: model.operations.closeHour },
+          model.operations,
+        ).frames;
+      }
+    } else if (options.playback && t === 0) {
+      day = simulateAgentDay({
+        arrivalRatePerHour: Math.max(1, (scope.customers ?? 40) / 10),
+        serviceMinutes: 6,
+        servers: 2,
+        openHour: 8,
+        closeHour: 18,
+        patienceMinutes: 12,
+        stockStart: 200,
+        unitsPerSale: 1,
+        spend: scope.basket ?? 400,
+        seed: hashSeed(seed, 909),
+      }).frames;
     }
 
     for (const step of compiled) {
@@ -156,6 +180,7 @@ export function runSimulation(model: DaycastModel, options: RunOptions): Simulat
     sensitivity,
     recommendation,
     playback,
+    day,
     plain,
     elapsedMs: Date.now() - started,
   };

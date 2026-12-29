@@ -94,7 +94,7 @@ export function goalSeek(
   if (decisions.length === 0) {
     return { tried: 0, best: null, feasible: 0, note: "Mark at least one input as a decision you can change." };
   }
-  const grids = decisions.slice(0, 3).map((d) => {
+  const grids = decisions.slice(0, 4).map((d) => {
     const min = d.decisionMin ?? distMean(d.dist) * 0.8;
     const max = d.decisionMax ?? distMean(d.dist) * 1.2;
     const step = d.decisionStep ?? (max - min) / 4;
@@ -108,7 +108,7 @@ export function goalSeek(
   let feasible = 0;
   const found: { best: GoalSeekResult["best"] } = { best: null };
   const walk = (idx: number, overrides: Record<string, number>, labels: string[]) => {
-    if (tried >= 48) return;
+    if (tried >= 81) return;
     if (idx === grids.length) {
       tried++;
       const result = runSimulation(model, { trials, seed: hashSeed(seed, tried), overrides, playback: false });

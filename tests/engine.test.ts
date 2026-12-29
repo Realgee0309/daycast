@@ -160,7 +160,7 @@ describe("monte carlo models", () => {
   });
 
   it("validates every shipped template", () => {
-    for (const id of ["shop", "restaurant", "clinic", "delivery", "farm", "runway", "event"]) {
+    for (const id of ["shop", "restaurant", "clinic", "delivery", "farm", "runway", "event", "salon", "pharmacy", "boda", "tutor"]) {
       const model = templateById(id)!;
       expect(validateModel(model)).toEqual([]);
     }

@@ -2,7 +2,7 @@
 
 Daycast is a self-serve simulation product. A person creates an account, starts from a business template or a blank model, and sees the odds of an outcome in plain language, plus the change most worth trying.
 
-It is a separate project. Sample templates are labeled as sample data.
+Sample templates are labeled as sample data.
 
 ## What works
 
@@ -10,13 +10,19 @@ It is a separate project. Sample templates are labeled as sample data.
 - Gaussian-copula correlations, Latin hypercube sampling when inputs are independent, and Spearman sensitivity.
 - A declarative JSON model. Formulas are parsed and evaluated. User text is never executed.
 - Discrete-event queues, opening hours, balking, inventory, and reorders. Restaurant and clinic templates combine the queue with the money model.
-- Templates: shop, restaurant, clinic, delivery, farm, startup cash runway, event.
-- No-code editing of inputs and formulas, scenario comparison, text reports, share links that others can rerun, and a gallery.
-- Goal seeking, stress tests, value of information, CSV fitting, and a walk-forward backtest on paid plans.
+- An agent day: each customer has their own patience and spend, joins a line, gets served, or leaves. Results can play that day back.
+- Templates: shop, restaurant, clinic, delivery, farm, startup cash runway, event, salon, pharmacy, boda delivery, tutoring.
+- A visual builder for inputs, ranges, decisions, formulas, and an optional queue.
+- Scenario comparison, PDF reports, share links, and a marketplace with ratings and remixing.
+- Goal seeking across up to four decisions, stress tests, value of information, CSV fitting, and tracking a saved prediction against the later actual.
+- Browser runs use a worker when the browser can host one, so the page stays responsive. The engine accepts up to 20,000 trials.
 - Accounts with Better Auth, per-workspace isolation, invites, free and paid limits.
-- Card and M-Pesa checkout through a provider layer. With no keys, checkout is labeled TEST MODE and does not move money.
-- Currency choice, mixed-currency inputs when you enter a rate, optional FX shocks, and published-rate lookup that shows the source and timestamp.
-- A phone layout, an installable web manifest, and an Android APK that runs templates on the device.
+- Card and M-Pesa through Paystack when `PAYSTACK_SECRET_KEY` is set. Webhooks are signature-checked, payments are idempotent, and a plan renews for 30 days or ends after cancellation.
+- Without a Paystack key, local development can use labeled test checkout. A published or production site keeps test checkout off unless `PAYMENTS_TEST_MODE=1`.
+- Fixed plan prices in KES, USD, NGN, EUR, GBP, and other listed currencies. These are list prices, not a conversion from a sample exchange rate.
+- Optional email through Resend (`RESEND_API_KEY`) for invites and password reset. Without it, invite codes stay on screen.
+- Mixed-currency inputs when you enter a rate, optional FX shocks, and published-rate lookup that shows the source and timestamp.
+- A phone layout, an installable web manifest, and an Android app that builds models, saves them on the device, runs the advanced analyses, shares a result, and can sync to a Daycast site address you enter.
 
 ## Setup
 
@@ -41,39 +47,63 @@ People create their own accounts with email and password. Each new account gets 
 
 | Plan | Saved models | Trials per run | Seats | Advanced analysis |
 | --- | ---: | ---: | ---: | --- |
-| Free | 3 | 400 | 1 | No |
-| Studio | 12 USD / month | 40 | 2500 | 3 | Yes |
-| Team | 29 USD / month | 200 | 6000 | 12 | Yes |
+| Free | 3 | 800 | 1 | No |
+| Studio | 40 | 4000 | 3 | Yes |
+| Team | 200 | 10000 | 12 | Yes |
 
-Displayed plan prices in other currencies use the labeled sample rate book unless you treat them as estimates. They are not live dealing rates.
+List prices:
+
+| Currency | Studio / month | Team / month |
+| --- | ---: | ---: |
+| KES | 1500 | 3600 |
+| USD | 12 | 29 |
+| NGN | 18000 | 42000 |
+| EUR | 11 | 27 |
+| GBP | 10 | 24 |
 
 ## Payments
 
-If `STRIPE_SECRET_KEY` is unset, card checkout stays in test mode. If the M-Pesa variables `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_PASSKEY`, and `MPESA_SHORTCODE` are unset, M-Pesa stays in test mode. Test confirmation unlocks the plan on that account and records `test_paid`. It does not charge a card or send an M-Pesa prompt.
+Paystack is the live provider for card and M-Pesa. Set `PAYSTACK_SECRET_KEY` on the host, and point the Paystack webhook at `/api/billing/paystack`. The plan changes only after the signature matches and Paystack verifies the reference. Repeating the same webhook does not extend the plan twice.
 
-Live adapters are present but unfinished for production callbacks: a live card session does not yet upgrade the plan by webhook, and the M-Pesa adapter calls the Safaricom sandbox host.
+Cancel renewal keeps the current plan until the 30-day period ends, then returns the account to Free.
+
+If the key is unset on a published site, checkout stays closed. Test confirmation is only for local development, or when `PAYMENTS_TEST_MODE=1` is set on purpose.
+
+## Email
+
+Set `RESEND_API_KEY` and optionally `MAIL_FROM` to send invite and password-reset messages. Without that key, Daycast does not pretend a message was sent.
 
 ## Exchange rates
 
 Daycast does not invent a live rate. You can:
 
-- type a rate yourself, stored as “Entered by you”
+- type a rate yourself
 - fetch published reference rates from the ExchangeRate-API open endpoint, which returns the source time
-- use the sample book dated 15 Jan 2026, which the screens label as sample rates
+- use the sample book dated 15 Jan 2026, which the rate lookup labels as sample rates
+
+Plan prices do not use that sample book.
 
 ## Limits
 
 - A model may have 40 inputs. CSV uploads stop at 5,000 rows.
-- Restaurant and clinic runs are capped at 180 trials so a phone-sized server stays responsive.
+- Restaurant and clinic runs on the server are capped at 800 trials.
+- Goal seeking checks up to 81 combinations, not every possible price.
+- The agent day is a teaching playback of one simulated day. The money result still comes from the full set of trials.
 - Queue waits are checked against the M/M/1 formula in `npm test`. Real shops are not M/M/1.
 - Model odds are shares of simulated runs, not guarantees.
-- Invite codes are shown on screen. Daycast does not send email yet.
-- The Android app runs the simulator on the phone. Saving to an account still needs the web server.
+- Live Paystack charges need the secret key on the host. This repository does not contain that key.
+- Email needs a Resend key. Without it, reset links are not sent.
+- Android sync needs the site address and a signed-in account. Models saved only on the phone stay on the phone until you upload them.
 - Outlook alerts are in the app. They are not push notifications.
+- The Android build allows cleartext HTTP so a local site address can be used during setup. Prefer HTTPS for a real backend.
 
 ## Android
 
-The signed release APK is a build artifact, not a committed file. The signing key stays off the repository.
+```bash
+npm run apk
+```
+
+The signed release APK is written to `/opt/cursor/artifacts/daycast-release.apk`. The signing key stays off the repository. Version code 2 upgrades the earlier Daycast install when the same key is used.
 
 ## Ideas borrowed, not copied
 
@@ -85,4 +115,4 @@ The signed release APK is a build artifact, not a committed file. The signing ke
 
 ## Tests
 
-`npm test` checks seed repeatability, distribution moments, a known normal quantile, correlation recovery, formula rejection of code-like input, M/M/1 waiting time, inventory stockouts, template validity, CSV parsing, backtesting, value of information, and goal seeking.
+`npm test` checks seed repeatability, distribution moments, correlation recovery, formula rejection of code-like input, M/M/1 waiting time, inventory stockouts, template validity, agent-day playback, goal seeking, fixed plan prices, Paystack signatures, mocked checkout, webhook idempotency, cancellation, and PDF output.

@@ -1,21 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { TEMPLATES, templateById } from "@/engine/templates";
-import { runSimulation, type SimulationResult } from "@/engine/simulate";
+import type { SimulationResult } from "@/engine/simulate";
 import type { DaycastModel } from "@/engine/model";
 import { distMean } from "@/engine/distributions";
 import { ResultsView, downloadReport } from "@/components/ResultsView";
+import { runSimulationAsync } from "@/lib/run-client";
 
 export default function TryPage() {
-  const initial = typeof window === "undefined" ? "shop" : new URLSearchParams(window.location.search).get("template") || "shop";
-  const [templateId, setTemplateId] = useState(initial);
-  const [model, setModel] = useState<DaycastModel>(() => templateById(initial) ?? structuredClone(TEMPLATES[0]));
+  const [templateId, setTemplateId] = useState("shop");
+  const [model, setModel] = useState<DaycastModel>(() => structuredClone(TEMPLATES[0]));
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const editable = useMemo(() => model.inputs.filter((input) => input.dist.kind !== "fixed" || input.decision), [model]);
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("template") || "shop";
+    const next = templateById(id);
+    if (!next) return;
+    setTemplateId(id);
+    setModel(next);
+  }, []);
 
   function choose(id: string) {
     const next = templateById(id);
@@ -41,13 +50,16 @@ export default function TryPage() {
     });
   }
 
-  function run() {
+  async function run() {
     setError("");
+    setBusy(true);
     try {
-      const started = runSimulation(model, { trials: 400, seed: 2026, playback: true });
+      const started = await runSimulationAsync(model, { trials: model.operations ? 240 : 1200, seed: 2026, playback: true });
       setResult(started);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not run this model.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -56,6 +68,7 @@ export default function TryPage() {
       <header className="top">
         <Link className="brand" href="/"><i className="mark" /><strong>Daycast</strong></Link>
         <nav className="nav">
+          <Link href="/gallery">Marketplace</Link>
           <Link href="/signup">Save with an account</Link>
         </nav>
       </header>
@@ -73,21 +86,17 @@ export default function TryPage() {
           {editable.map((input) => (
             <div className="field" key={input.id}>
               <label>{input.label}{input.currency ? ` (${input.currency})` : ""}</label>
-              <input
-                type="number"
-                value={center(input)}
-                onChange={(e) => setNumber(input.id, Number(e.target.value))}
-              />
+              <input type="number" value={center(input)} onChange={(e) => setNumber(input.id, Number(e.target.value))} />
             </div>
           ))}
         </div>
-        <button className="btn copper" onClick={run}>Run 400 simulations</button>
+        <button className="btn accent" disabled={busy} onClick={run}>{busy ? "Running…" : "Run the simulations"}</button>
         {error ? <div className="banner bad">{error}</div> : null}
       </div>
       {result ? (
         <div className="panel">
           <ResultsView result={result} currency={model.currency} />
-          <button className="btn secondary" onClick={() => downloadReport(model.name, result)}>Download report</button>
+          <button className="btn secondary" onClick={() => downloadReport(model.name, result, model.currency)}>Download PDF report</button>
         </div>
       ) : null}
     </main>

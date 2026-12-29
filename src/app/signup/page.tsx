@@ -43,7 +43,7 @@ export default function SignupPage() {
         <div className="field"><label>Your name</label><input value={name} onChange={(e) => setName(e.target.value)} required /></div>
         <div className="field"><label>Email</label><input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required /></div>
         <div className="field"><label>Password, at least 8 characters</label><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" minLength={8} required /></div>
-        <button className="btn copper" disabled={busy}>{busy ? "Creating…" : "Create account"}</button>
+        <button className="btn accent" disabled={busy}>{busy ? "Creating…" : "Create account"}</button>
         <p className="muted">Already registered? <Link href="/login">Sign in</Link></p>
       </form>
     </main>

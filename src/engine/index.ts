@@ -8,3 +8,4 @@ export * from "./des";
 export * from "./simulate";
 export * from "./analysis";
 export * from "./templates";
+export * from "./agents";

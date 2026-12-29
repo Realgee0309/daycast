@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { actorFrom, isResponse, rejectCrossSite } from "@/lib/http";
 import { bad, json } from "@/lib/access";
 import { sql } from "@/lib/db";
+import { mailConfigured, sendMail } from "@/lib/mail";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,8 +65,21 @@ export async function POST(request: Request) {
     email,
     token,
   ]);
+  const origin = request.headers.get("origin") || "";
+  let emailed = false;
+  if (mailConfigured()) {
+    const sent = await sendMail({
+      to: email,
+      subject: "You are invited to a Daycast workspace",
+      text: `${actor.name} invited you to a Daycast workspace.\n\nSign in with this email, open Team, and join with this code:\n${token}\n\n${origin ? `${origin}/app` : ""}`,
+    });
+    emailed = sent.sent;
+  }
   return json({
     token,
-    note: "Share this invite code with your teammate. Daycast does not send email until a mail provider is connected.",
+    emailed,
+    note: emailed
+      ? "Invite sent. The code is also shown here in case the email is delayed."
+      : "Share this invite code with your teammate. Email is not connected, so the code is shown here.",
   });
 }

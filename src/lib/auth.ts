@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { authPool, sql } from "./db";
 import { appSecret } from "./secret";
+import { mailConfigured, sendMail } from "./mail";
 
 type AuthInstance = {
   handler: (request: Request) => Promise<Response>;
@@ -26,6 +27,16 @@ async function createAuth(): Promise<AuthInstance> {
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
+      sendResetPassword: async ({ user, token }, request) => {
+        if (!mailConfigured()) return;
+        const origin = request?.headers.get("origin") || "";
+        const link = origin ? `${origin}/reset?token=${encodeURIComponent(token)}` : `Open Daycast and use this reset code: ${token}`;
+        await sendMail({
+          to: user.email,
+          subject: "Reset your Daycast password",
+          text: `Use this link to choose a new password. It expires in one hour.\n\n${link}\n\nIf you did not ask for this, you can ignore the message.`,
+        });
+      },
     },
     session: {
       expiresIn: 60 * 60 * 24 * 14,

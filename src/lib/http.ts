@@ -1,9 +1,11 @@
 import { sessionUser } from "./auth";
 import { bad, ensureActor, type Actor } from "./access";
+import { refreshPlan } from "./payments";
 
 export async function actorFrom(request: Request): Promise<Actor | Response> {
   const user = await sessionUser(request);
   if (!user) return bad("Sign in to continue.", 401);
+  await refreshPlan(user.id);
   return ensureActor(user);
 }
 

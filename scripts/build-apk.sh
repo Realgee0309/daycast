@@ -9,9 +9,10 @@ rm -rf "$OUT"
 mkdir -p "$OUT/compiled" "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/assets/www"
 
 node "$ROOT/mobile/build.mjs"
+python3 "$ROOT/scripts/make-icon.py"
 cp "$ROOT/mobile/dist/"* "$OUT/assets/www/"
 
-"$BT/aapt2" compile --dir "$ROOT/android/res" -o "$OUT/compiled" 2>/dev/null || true
+"$BT/aapt2" compile --dir "$ROOT/android/res" -o "$OUT/compiled"
 if [ -d "$ROOT/android/res" ] && [ "$(ls -A "$ROOT/android/res" 2>/dev/null || true)" ]; then
   "$BT/aapt2" link -I "$ANDROID_JAR" --manifest "$ROOT/android/AndroidManifest.xml" \
     --min-sdk-version 24 --target-sdk-version 35 \
