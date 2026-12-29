@@ -1,0 +1,9 @@
+{
+  "name": "Daycast",
+  "short_name": "Daycast",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e6ece8",
+  "theme_color": "#1b2421",
+  "description": "Simulate a business and see the odds in plain language."
+}

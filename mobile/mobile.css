@@ -1,0 +1,11 @@
+:root { --ink:#1b2421; --paper:#e6ece8; --sheet:#f7faf8; --line:#c5d1cb; --copper:#b85c38; --leaf:#1f6a4d; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Segoe UI", sans-serif; }
+main { padding: 16px 16px 32px; }
+h1 { font-family: Georgia, serif; font-weight: 500; font-size: 32px; margin: 8px 0; }
+.banner { background: #f8efe6; border: 1px solid #e2c7b4; padding: 10px; margin: 10px 0; }
+label { display: block; font-size: 14px; margin-top: 8px; }
+input, select { width: 100%; padding: 10px; border: 1px solid var(--line); background: white; }
+button { margin-top: 12px; background: var(--copper); color: white; border: 0; padding: 12px 14px; width: 100%; }
+.card { background: var(--sheet); border: 1px solid var(--line); padding: 12px; margin-top: 12px; }
+.odds { font-family: Georgia, serif; font-size: 26px; }
